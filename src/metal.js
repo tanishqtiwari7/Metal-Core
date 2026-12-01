@@ -103,9 +103,10 @@ async function start(port) {
     ...(port ? { port } : {}),
   };
 
-  state.instance = createMetal(options);
-  await state.instance.listen(options.port);
-  return state.instance;
+  const instance = createMetal(options);
+  await instance.listen(options.port);
+  state.instance = instance;
+  return instance;
 }
 
 async function stop() {

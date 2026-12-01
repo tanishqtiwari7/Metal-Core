@@ -11,6 +11,7 @@ class RedisStore {
     l1Enabled = true,
     l1TtlMs = 1000,
     l1MaxEntries = 2000,
+    l1MaxBytes = 64 * 1024 * 1024,
   }) {
     this.enabled = enabled;
     this.keyPrefix = keyPrefix;
@@ -25,6 +26,8 @@ class RedisStore {
     this.l1TtlMs = Number(l1TtlMs);
     this.l1MaxEntries = Number(l1MaxEntries);
     this.l1 = new Map();
+    this.l1MaxBytes = Number(l1MaxBytes);
+    this.l1Bytes = 0;
   }
 
   registerListenersOnce() {
@@ -63,12 +66,13 @@ class RedisStore {
       });
     }
 
+    let timer;
     try {
       await Promise.race([
         this.connectingPromise,
-        new Promise((resolve) =>
-          setTimeout(resolve, this.initialConnectTimeoutMs),
-        ),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, this.initialConnectTimeoutMs);
+        }),
       ]);
       if (!this.ready) {
         logger.warn("redis_startup_degraded", {
@@ -77,7 +81,28 @@ class RedisStore {
       }
     } catch {
       // Best effort only. Service keeps running in degraded mode.
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  disconnect() {
+    if (this.client?.isOpen) {
+      this.client.destroy();
+    }
+    this.ready = false;
+    this.connectingPromise = null;
+    this.l1.clear();
+    this.l1Bytes = 0;
+  }
+
+  dropL1(key) {
+    const item = this.l1.get(key);
+    if (!item) {
+      return false;
+    }
+    this.l1Bytes -= item.bytes;
+    return this.l1.delete(key);
   }
 
   isReady() {
@@ -93,16 +118,23 @@ class RedisStore {
       return;
     }
 
-    if (this.l1.size >= this.l1MaxEntries) {
-      const oldestKey = this.l1.keys().next().value;
-      if (oldestKey) {
-        this.l1.delete(oldestKey);
-      }
+    this.dropL1(key);
+    const bytes = value?.body?.length || 0;
+    if (bytes > this.l1MaxBytes) {
+      return;
+    }
+    while (
+      this.l1.size &&
+      (this.l1.size >= this.l1MaxEntries || this.l1Bytes + bytes > this.l1MaxBytes)
+    ) {
+      this.dropL1(this.l1.keys().next().value);
     }
 
+    this.l1Bytes += bytes;
     this.l1.set(key, {
       expiresAt: Date.now() + this.l1TtlMs,
       value,
+      bytes,
     });
   }
 
@@ -116,7 +148,7 @@ class RedisStore {
       return null;
     }
     if (Date.now() > item.expiresAt) {
-      this.l1.delete(key);
+      this.dropL1(key);
       return null;
     }
     return item.value;
@@ -151,7 +183,7 @@ class RedisStore {
   }
 
   async delete(key) {
-    this.l1.delete(key);
+    this.dropL1(key);
 
     if (!this.client || !this.ready) {
       return 0;
@@ -160,29 +192,29 @@ class RedisStore {
   }
 
   async deleteByPrefix(rawPrefix) {
-    if (!this.client || !this.ready) {
-      return 0;
+    let local = 0;
+    for (const key of [...this.l1.keys()]) {
+      if (key.startsWith(rawPrefix) && this.dropL1(key)) {
+        local += 1;
+      }
     }
 
-    const match = `${this.keyPrefix}:${rawPrefix}*`;
-    let cursor = 0;
+    if (!this.client || !this.ready) {
+      return local;
+    }
+
+    // Escape glob characters so the prefix is matched literally.
+    const match = `${this.makeKey(rawPrefix).replace(/[*?[\]\\]/g, "\\$&")}*`;
+    let cursor = "0";
     let total = 0;
 
     do {
-      const result = await this.client.scan(cursor, {
-        MATCH: match,
-        COUNT: 100,
-      });
-
-      cursor = Number(result.cursor);
+      const result = await this.client.scan(cursor, { MATCH: match, COUNT: 100 });
+      cursor = String(result.cursor);
       if (result.keys.length) {
         total += await this.client.del(result.keys);
-        for (const fullKey of result.keys) {
-          const shortKey = fullKey.replace(`${this.keyPrefix}:`, "");
-          this.l1.delete(shortKey);
-        }
       }
-    } while (cursor !== 0);
+    } while (cursor !== "0");
 
     return total;
   }
@@ -193,11 +225,9 @@ class RedisStore {
     }
 
     const fullKey = this.makeKey(key);
-    const count = await this.client.incr(fullKey);
-    if (count === 1) {
-      await this.client.pExpire(fullKey, ttlMs);
-    }
-    return count;
+    // One transaction, so a counter can never be left without an expiry.
+    const [count] = await this.client.multi().incr(fullKey).pExpire(fullKey, ttlMs).exec();
+    return Number(count);
   }
 
   async exists(key) {

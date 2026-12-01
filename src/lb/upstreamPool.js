@@ -1,7 +1,19 @@
 const crypto = require("node:crypto");
 
+const STRATEGIES = [
+  "round-robin",
+  "weighted-round-robin",
+  "least-connections",
+  "random",
+  "ip-hash",
+];
+
 class UpstreamPool {
   constructor(upstreams, strategy = "round-robin") {
+    if (!STRATEGIES.includes(strategy)) {
+      throw new Error(`Unknown balancing strategy "${strategy}". Use one of: ${STRATEGIES.join(", ")}`);
+    }
+
     this.items = upstreams.map((upstream) => {
       if (typeof upstream === "string") {
         return {
@@ -114,6 +126,10 @@ class UpstreamPool {
       .digest("hex");
     const index = parseInt(hash.slice(0, 8), 16) % healthy.length;
     return healthy[index];
+  }
+
+  hasHealthy(excludedUrls = []) {
+    return this.items.some((item) => item.healthy && !excludedUrls.includes(item.url));
   }
 
   nextHealthy(selectionKey = "", excludedUrls = []) {

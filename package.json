@@ -1,13 +1,14 @@
 {
   "name": "metal-lb-cache",
-  "version": "1.0.0",
-  "description": "Production-style Node load balancer with Redis caching layer",
+  "version": "2.0.0",
+  "description": "Small Node.js load balancer with Redis-backed HTTP caching",
   "main": "src/metal.js",
   "files": [
     "bin",
     "src",
     "scripts",
     "README.md",
+    "CHANGELOG.md",
     ".env.example"
   ],
   "bin": {
@@ -19,7 +20,8 @@
     "dev": "node --watch src/index.js",
     "mock:1": "node scripts/mock-upstream.js",
     "mock:2": "set PORT=3002&& set NODE_NAME=upstream-2&& node scripts/mock-upstream.js",
-    "check": "node --check src/index.js && node --check src/metal.js && node --check src/framework.js && node --check src/proxyHandler.js && node --check src/lb/healthChecker.js && node --check src/lb/upstreamPool.js && node --check src/cache/redisStore.js && node --check src/security/rateLimiter.js && node --check src/security/waf.js && node --check scripts/mock-upstream.js"
+    "check": "node --check src/index.js && node --check src/cache/policy.js && node --check src/metal.js && node --check src/framework.js && node --check src/proxyHandler.js && node --check src/lb/healthChecker.js && node --check src/lb/upstreamPool.js && node --check src/cache/redisStore.js && node --check src/security/rateLimiter.js && node --check src/security/waf.js && node --check scripts/mock-upstream.js",
+    "test": "node --test --test-force-exit --test-timeout=10000 test/cache.test.js test/proxy.test.js test/redis.test.js"
   },
   "keywords": [
     "load-balancer",
@@ -28,12 +30,19 @@
     "cache",
     "nodejs"
   ],
-  "author": "",
+  "author": "Tanishq Tiwari",
   "license": "MIT",
   "type": "commonjs",
   "dependencies": {
     "dotenv": "^17.4.1",
     "express": "^5.2.1",
     "redis": "^5.11.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tanishqtiwari7/Metal-Core.git"
   }
 }

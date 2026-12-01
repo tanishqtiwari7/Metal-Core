@@ -66,6 +66,8 @@ function loadConfig() {
     },
     adminToken: process.env.ADMIN_TOKEN || "",
     upstreams,
+    maxBodyBytes: process.env.MAX_BODY_BYTES,
+    exposeUpstream: toBool(process.env.LB_EXPOSE_UPSTREAM, false),
     cache: {
       enabled: toBool(process.env.CACHE_ENABLED, true),
       ttlSeconds: Number(process.env.CACHE_TTL_SECONDS || 30),
@@ -86,6 +88,11 @@ function loadConfig() {
       bypassHeader: process.env.CACHE_BYPASS_HEADER || "x-cache-bypass",
       methods: toStringArray(process.env.CACHE_METHODS, ["GET"]),
       statuses: toNumberArray(process.env.CACHE_STATUSES, [200]),
+      privateHeaders: toStringArray(process.env.CACHE_PRIVATE_HEADERS, [
+        "x-api-key",
+        "x-auth-token",
+      ]),
+      l1MaxBytes: process.env.CACHE_L1_MAX_BYTES,
       l1Enabled: toBool(process.env.CACHE_L1_ENABLED, true),
       l1TtlMs: Number(process.env.CACHE_L1_TTL_MS || 1000),
       l1MaxEntries: Number(process.env.CACHE_L1_MAX_ENTRIES || 2000),

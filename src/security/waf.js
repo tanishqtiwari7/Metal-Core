@@ -1,7 +1,22 @@
+const logger = require("../utils/logger");
+
 function escapeRegex(input) {
   return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// "::ffff:10.0.0.1" and "10.0.0.1" are the same client on a dual-stack socket.
+function normalizeIp(ip) {
+  return String(ip).replace(/^::ffff:/i, "");
+}
+
+// Decodes each valid escape on its own, so one malformed escape cannot hide the rest.
+function decode(value) {
+  return value
+    .replace(/\+/g, " ")
+    .replace(/%([0-9a-f]{2})/gi, (_match, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+// A heuristic pattern filter. It is not a substitute for input validation upstream.
 function createWaf({ config, metrics }) {
   const builtInPatterns = [
     /(?:\.|%2e){2}\//i,
@@ -15,7 +30,8 @@ function createWaf({ config, metrics }) {
     .map((pattern) => {
       try {
         return new RegExp(pattern, "i");
-      } catch {
+      } catch (error) {
+        logger.warn("waf_invalid_pattern", { pattern, detail: error.message });
         return null;
       }
     })
@@ -25,10 +41,10 @@ function createWaf({ config, metrics }) {
     (item) => new RegExp(escapeRegex(item), "i"),
   );
 
-  const blockedIps = new Set(config.waf.blockedIps);
+  const blockedIps = new Set(config.waf.blockedIps.map(normalizeIp));
 
   function inspect(req) {
-    const ip = req.ip || req.socket.remoteAddress || "";
+    const ip = normalizeIp(req.ip || req.socket.remoteAddress || "");
     if (blockedIps.has(ip)) {
       return { rule: "blocked_ip", detail: ip };
     }
@@ -44,6 +60,7 @@ function createWaf({ config, metrics }) {
 
     const inspectionString = [
       req.originalUrl,
+      decode(req.originalUrl),
       userAgent,
       String(req.headers["x-forwarded-for"] || ""),
     ].join("\n");
@@ -72,6 +89,7 @@ function createWaf({ config, metrics }) {
 
     metrics.markWafBlocked();
     if (config.waf.mode === "log") {
+      logger.warn("waf_match", violation);
       next();
       return;
     }

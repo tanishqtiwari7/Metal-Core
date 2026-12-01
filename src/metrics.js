@@ -54,9 +54,11 @@ function createMetrics() {
       return {
         ...state,
         uptimeMs,
-        hitRate: state.totalRequests
-          ? state.cacheHits / state.totalRequests
-          : 0,
+        // Share of cache lookups that hit; bypassed requests are not lookups.
+        hitRate:
+          state.cacheHits + state.cacheMisses
+            ? state.cacheHits / (state.cacheHits + state.cacheMisses)
+            : 0,
       };
     },
   };

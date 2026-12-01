@@ -13,6 +13,7 @@ function createHealthChecker({ pool, healthPath, intervalMs, timeoutMs }) {
         signal: controller.signal,
       });
       const healthy = response.ok;
+      await response.body?.cancel();
       pool.mark(
         item.url,
         healthy,
